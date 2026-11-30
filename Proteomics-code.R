@@ -1,3 +1,6 @@
+# ==============================================================================
+# Human Brain Proteomics-Lipidomics Integration Pipeline
+# ==============================================================================
 set.seed(0422)
 # Covariate adjustment
 load('Norm.data.meta.Rdata')###include MEG.data(normalized data after batch removal and TMT correction) MEG.meta(meta information)
