@@ -1,0 +1,182 @@
+# Microglial subclustering, differential expression and GSEA
+
+library(Seurat)
+library(dplyr)
+library(glmGamPoi)
+library(MAST)
+library(clusterProfiler)
+library(org.Mm.eg.db)
+library(ggplot2)
+
+# 1. Load annotated scRNA-seq data
+load("Annotated_seurat.RData")
+Idents(filtered_seurat) <- "cell_type"
+Mic <- subset(filtered_seurat, idents = "Mic")
+Mic <- JoinLayers(Mic, assay = "RNA")
+counts <- GetAssayData(Mic, assay = "RNA", layer = "counts")
+Mic <- CreateSeuratObject(
+  counts,
+  meta.data = Mic@meta.data
+)
+
+
+# 2. SCTransform and microglial subclustering
+Mic <- SCTransform(
+  Mic,
+  method = "glmGamPoi",
+  vst.flavor = "v2",
+  vars.to.regress = c("orig.ident", "percent.mt"),
+  conserve.memory = TRUE
+)
+
+Mic <- RunPCA(Mic, npcs = 50)
+Mic <- RunUMAP(Mic, dims = 1:20)
+Mic <- FindNeighbors(Mic, dims = 1:20)
+Mic <- FindClusters(Mic, resolution = 0.08)
+
+
+# 3. Identify subcluster markers
+Mic.markers <- FindAllMarkers(
+  Mic,
+  assay = "SCT",
+  only.pos = TRUE,
+  min.pct = 0.1,
+  logfc.threshold = 0.25
+)
+
+
+# 4. Microglial subtype annotation
+Mic <- RenameIdents(
+  Mic,
+  "0" = "DAM1",
+  "1" = "HOM",
+  "2" = "Mito/Ribo high",
+  "3" = "DAM2",
+  "4" = "MHC-II"
+)
+levels(Mic) <- c(
+  "HOM", "DAM1", "Mito/Ribo high", "DAM2", "MHC-II"
+)
+Mic$subcluster <- Idents(Mic)
+Mic$Group <- factor(
+  Mic$Group,
+  levels = c("PBS", "E3", "E4")
+)
+
+# 5. Visualization
+DimPlot(
+  Mic,
+  reduction = "umap",
+  group.by = "subcluster",
+  label = TRUE
+)
+
+DotPlot(
+  Mic,
+  features = rev(c(
+    "Tmem119", "P2ry12", "Apoe", "Trem2",
+    "Rps6", "Cox6c", "Spp1", "Itgax",
+    "H2-Aa", "Cd74"
+  )),
+  group.by = "subcluster",
+  cols = c("white", "red")
+) +
+  coord_flip()
+
+VlnPlot(
+  subset(Mic, subset = subcluster == "DAM2"),
+  features = c("Gpnmb", "Tspo", "Trem2", "Cd68"),
+  group.by = "Group",
+  pt.size = 0,
+  cols = c("#377EB8", "#E41A1C", "#4DAF4A"),
+  ncol = 2
+)
+
+
+# 6. Define treatment comparisons
+comparisons <- list(
+  E3vsE4 = c("E3", "E4"),
+  E3vsPBS = c("E3", "PBS"),
+  E4vsPBS = c("E4", "PBS")
+)
+
+Idents(Mic) <- "Group"
+
+
+# 7. Differential expression analysis using MAST
+run_MAST <- function(obj, groups) {
+
+  deg <- FindMarkers(
+    obj,
+    ident.1 = groups[1],
+    ident.2 = groups[2],
+    assay = "SCT",
+    test.use = "MAST",
+    logfc.threshold = 0,
+    min.pct = 0.1,
+    latent.vars = c("sex", "percent.mt")
+  )
+  deg$gene <- rownames(deg)
+  deg
+}
+
+# 8. GO gene set enrichment analysis
+run_GSEA <- function(deg) {
+
+  # Rank genes by signed -log10 P values
+  ranking <- sign(deg$avg_log2FC) *
+    -log10(pmax(deg$p_val, .Machine$double.xmin))
+
+  names(ranking) <- deg$gene
+
+  ranking <- sort(
+    ranking[is.finite(ranking)],
+    decreasing = TRUE
+  )
+
+  gseGO(
+    geneList = ranking,
+    OrgDb = org.Mm.eg.db,
+    keyType = "SYMBOL",
+    ont = "ALL",
+    minGSSize = 10,
+    maxGSSize = 500,
+    pvalueCutoff = 1,
+    verbose = FALSE
+  )
+}
+
+# 9. Differential expression in all microglia
+DEG_mic <- lapply(
+  comparisons,
+  function(groups) run_MAST(Mic, groups)
+)
+
+# 10. DEG and GSEA across microglial subtypes
+DEG_all <- list()
+gsea_all <- list()
+
+for (sub in levels(Mic$subcluster)) {
+  obj <- subset(Mic, subset = subcluster == sub)
+
+  DEG_all[[sub]] <- lapply(
+    comparisons,
+    function(groups) run_MAST(obj, groups)
+  )
+  gsea_all[[sub]] <- lapply(
+    DEG_all[[sub]],
+    run_GSEA
+  )
+}
+
+# 11. Save results
+save(
+  Mic,
+  Mic.markers,
+  DEG_mic,
+  DEG_DAM2,
+  gsea_DAM2,
+  DEG_all,
+  gsea_all,
+  file = "Mic.RData"
+)
