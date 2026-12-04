@@ -1,0 +1,185 @@
+# ============================================================
+# Mediation analysis of TSPO, deacylation index and FA-pTau
+# ============================================================
+library(dplyr)
+library(purrr)
+library(ggplot2)
+library(mediation)
+load("MEGENA/Module_eigengenes.RData")
+load("Data/Biochemical_input.RData")
+output_dir <- "Mediation"
+dir.create(output_dir, showWarnings = FALSE)
+
+n_boot <- 2000
+set.seed(123)
+
+med_df <- MEs %>%
+  mutate(
+    Processing_Index = MEM20 - MEM19,
+    Deacylation_Index = MEM18 - (MEM19 + MEM20) / 2,
+    Reacylation_Index = (MEM16 + MEM17) / 2 - MEM18,
+    Global_Maturation = (MEM16 + MEM17 + MEM18) / 3 -
+      (MEM19 + MEM20) / 2
+  ) %>%
+  transmute(
+    Bu_ID = as.character(Bu_ID),
+    apoe_status = as.character(apoe_status),
+    TSPO = as.numeric(tspo),
+    Processing = Processing_Index,
+    Deacylation = Deacylation_Index,
+    Reacylation = Reacylation_Index,
+    Global_Maturation = Global_Maturation,
+    pTau_FA = as.numeric(`pTau (pg/mg protein)_FA`),
+    apoE_TBSX = as.numeric(`APOE (ng/mg protein)_TBSX`)
+  ) %>%
+  filter(apoe_status %in% c("E2", "E3", "E4"))
+
+
+2. Mediation analysis function
+run_mediation <- function(
+    data,
+    exposure,
+    mediator,
+    outcome,
+    group_name = "Overall",
+    sims = 2000,
+    seed = 123
+) {
+
+  df <- as.data.frame(data[, c(exposure, mediator, outcome)])
+  names(df) <- c("X", "M", "Y")
+
+  df <- df %>%
+    filter(if_all(everything(), is.finite))
+  df$X_z <- as.numeric(scale(df$X))
+
+  # Mediation models
+  model_m <- lm(M ~ X_z, data = df)
+  model_y <- lm(Y ~ X_z + M, data = df)
+  model_total <- lm(Y ~ X_z, data = df)
+
+  # Bootstrap mediation
+  set.seed(seed)
+
+  med_fit <- mediate(
+    model.m = model_m,
+    model.y = model_y,
+    treat = "X_z",
+    mediator = "M",
+    control.value = 0,
+    treat.value = 1,
+    boot = TRUE,
+    boot.ci.type = "perc",
+    sims = sims
+  )
+
+  # Extract mediation effects
+  result <- data.frame(
+    Group = group_name,
+    Exposure = exposure,
+    Mediator = mediator,
+    Outcome = outcome,
+    N = nrow(df),
+
+    a = unname(coef(model_m)["X_z"]),
+    b = unname(coef(model_y)["M"]),
+    c_prime = unname(coef(model_y)["X_z"]),
+    c_total = unname(coef(model_total)["X_z"]),
+
+    Indirect = med_fit$d.avg,
+    Indirect_low = med_fit$d.avg.ci[1],
+    Indirect_high = med_fit$d.avg.ci[2],
+    Indirect_p = med_fit$d.avg.p,
+
+    Direct = med_fit$z.avg,
+    Direct_low = med_fit$z.avg.ci[1],
+    Direct_high = med_fit$z.avg.ci[2],
+    Direct_p = med_fit$z.avg.p,
+
+    Total = med_fit$tau.coef,
+    Total_low = med_fit$tau.ci[1],
+    Total_high = med_fit$tau.ci[2],
+    Total_p = med_fit$tau.p
+  )
+
+  list(
+    result = result,
+    mediation = med_fit,
+    model_m = model_m,
+    model_y = model_y,
+    model_total = model_total,
+    data = df
+  )
+}
+
+
+# Define mediation models
+model_specs <- list(
+  Model1 = c("TSPO", "Deacylation", "pTau_FA"),
+  Model2 = c("Deacylation", "TSPO", "pTau_FA"),
+  Model3 = c("pTau_FA", "TSPO", "Deacylation"),
+  Model4 = c("pTau_FA", "Deacylation", "TSPO")
+)
+groups <- c("Overall", "E2", "E3", "E4")
+
+
+# Run mediation analysis across models and APOE groups
+med_results <- list()
+for (model_name in names(model_specs)) {
+  spec <- model_specs[[model_name]]
+  for (grp in groups) {
+    sub_df <- if (grp == "Overall") {
+      med_df
+    } else {
+      filter(med_df, apoe_status == grp)
+    }
+    key <- paste(model_name, grp, sep = "_")
+    med_results[[key]] <- run_mediation(
+      data = sub_df,
+      exposure = spec[1],
+      mediator = spec[2],
+      outcome = spec[3],
+      group_name = grp,
+      sims = n_boot
+    )
+  }
+}
+
+med_summary <- imap_dfr(
+  med_results,
+  function(fit, nm) {
+    fit$result %>%
+      mutate(Model = sub("_.*$", "", nm), .before = 1)
+  }
+) %>%
+  mutate(
+    Indirect_FDR = p.adjust(Indirect_p, method = "BH"),
+    CI_excludes_zero = !is.na(Indirect_low) &
+      !is.na(Indirect_high) &
+      (Indirect_low > 0 | Indirect_high < 0)
+  ) %>%
+  arrange(Model, Group)
+
+
+# Standardize mediation effects by outcome SD
+outcome_sd <- imap_dfr(
+  med_results,
+  function(fit, nm) {
+    data.frame(
+      Model = sub("_.*$", "", nm),
+      Group = fit$result$Group,
+      SD_Y = sd(fit$data$Y)
+    )
+  }
+)
+
+med_std <- med_summary %>%
+  left_join(outcome_sd, by = c("Model", "Group")) %>%
+  mutate(
+    Indirect_std = Indirect / SD_Y,
+    Indirect_low_std = Indirect_low / SD_Y,
+    Indirect_high_std = Indirect_high / SD_Y,
+    Direct_std = Direct / SD_Y,
+    Total_std = Total / SD_Y,
+    Direction = if_else(Indirect_std >= 0, "Positive", "Negative")
+  )
