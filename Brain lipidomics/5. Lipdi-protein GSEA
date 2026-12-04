@@ -1,0 +1,85 @@
+# GSEA of lipid module-associated proteins
+
+library(dplyr)
+library(clusterProfiler)
+library(org.Hs.eg.db)
+
+gsea_lipidModule <- function(
+    cor_df,
+    Protein_gene,
+    lipidModule_select,
+    ont = "BP",
+    minGSSize = 10,
+    maxGSSize = 500
+) {
+
+  df <- cor_df %>%
+    filter(lipidModule == lipidModule_select) %>%
+    left_join(
+      distinct(Protein_gene, id, .keep_all = TRUE),
+      by = c("protein" = "id")
+    ) %>%
+    filter(!is.na(SYMBOL), !is.na(r))
+
+  rank_df <- df %>%
+    group_by(SYMBOL) %>%
+    summarise(score = mean(r), .groups = "drop")
+
+  gene_rank <- setNames(rank_df$score, rank_df$SYMBOL)
+  gene_rank <- sort(gene_rank, decreasing = TRUE)
+
+  # GO enrichment analysis
+  ego <- gseGO(
+    geneList = gene_rank,
+    OrgDb = org.Hs.eg.db,
+    keyType = "SYMBOL",
+    ont = ont,
+    minGSSize = minGSSize,
+    maxGSSize = maxGSSize,
+    pvalueCutoff = 1,
+    verbose = FALSE
+  )
+
+  list(
+    module = lipidModule_select,
+    mapping_table = df,
+    ranked_gene = gene_rank,
+    GSEA_GO = ego
+  )
+}
+
+group_list <- c(
+  "Overall_All",
+  "Diagnosis_Normal",
+  "Diagnosis_AD",
+  "Group_E2",
+  "Group_E3",
+  "Group_E4"
+)
+
+all_GSEA_results <- list()
+for (group in group_list) {
+
+  cor_df <- cor_analysis_results$lipidME_ProteinData[[group]]
+  modules <- unique(cor_df$lipidModule)
+
+  group_result <- list()
+
+  for (module in modules) {
+
+    group_result[module] <- list(
+      gsea_lipidModule(
+        cor_df,
+        Protein_gene,
+        module
+      )
+    )
+  }
+
+  all_GSEA_results[[group]] <- group_result
+}
+
+save(
+  all_GSEA_results,
+  file = "Protein correlation/lipid_protein_GSEA_results.RData"
+)
