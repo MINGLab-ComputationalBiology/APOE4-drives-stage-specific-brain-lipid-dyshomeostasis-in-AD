@@ -9,10 +9,7 @@ output_dir <- "snRNA"
 dir.create(output_dir, showWarnings = FALSE)
 celltypes <- names(clusters_nebula)
 lipid_modules <- c(
-  "MEM21", "MEM22", "MEM15", "MEM18", "MEM16", "MEM17",
-  "MEM12", "MEM28", "MEM27", "MEM26", "MEM23", "MEM33",
-  "MEM30", "MEM31", "MEM32", "MEM13", "MEM34", "MEM9",
-  "MEM10", "MEM35", "MEM29", "MEM24", "MEM25"
+ "MEM4", "MEM16","MEM17", "MEM18","MEM19", "MEM20"
 )
 covariates <- c(
   "sex", "zAge", "percent.mt",
@@ -187,7 +184,7 @@ run_gobp_gsea <- function(deg_df, pval_cutoff = 1) {
   return(gsea_res)
 }
 
-target_mems <- c("MEM16", "MEM17", "MEM18", "MEM19", "MEM20")
+target_mems <- c("MEM4","MEM16", "MEM17", "MEM18", "MEM19", "MEM20")
 pattern <- paste0("^(", paste(target_mems, collapse = "|"), ")__")
 names_to_run <- grep(pattern, names(DEG_results_nebula_by_apoe), value = TRUE)
 
