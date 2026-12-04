@@ -1,0 +1,70 @@
+# ============================================================
+# Brain lipidomics data processing
+# Log transformation, batch correction, and covariate adjustment
+# ============================================================
+
+library(sva)
+load("Data/Processed_input.RData")
+meta_final <- meta_final[
+  match(colnames(data_ori), meta_final$Sample_ID),
+  , drop = FALSE
+]
+rownames(meta_final) <- meta_final$Sample_ID
+
+data_log <- as.matrix(data_ori)
+data_log[data_log == 0] <- NA
+data_log <- log10(data_log)
+
+mod <- model.matrix(
+  ~ factor(APOE_geno) + Age + X727_791_ratio +
+    Lysate.PMI + factor(Diagnosis) + factor(Sex),
+  data = meta_final
+)
+
+data_combat <- ComBat(
+  dat = data_log,
+  batch = meta_final$batch,
+  mod = mod
+)
+
+data_combat <- as.data.frame(t(data_combat))
+
+covariates <- c(
+  "Sex",
+  "Age",
+  "Lysate.PMI",
+  "X727_791_ratio"
+)
+
+residual_matrix <- sapply(
+  colnames(data_combat),
+  function(lipid) {
+
+    model_data <- data.frame(
+      abundance = data_combat[[lipid]],
+      meta_final[, covariates, drop = FALSE]
+    )
+
+    model <- lm(
+      reformulate(covariates, response = "abundance"),
+      data = model_data,
+      na.action = na.exclude
+    )
+
+    residuals(model)
+  }
+)
+rownames(residual_matrix) <- meta_final$Sample_ID
+colnames(residual_matrix) <- colnames(data_combat)
+
+data_final <- as.data.frame(t(residual_matrix))
+
+dir.create("Data processing", showWarnings = FALSE)
+save(
+  data_combat,
+  data_final,
+  meta_final,
+  file = "Data processing/Corrected_data.RData"
+)
+
+
