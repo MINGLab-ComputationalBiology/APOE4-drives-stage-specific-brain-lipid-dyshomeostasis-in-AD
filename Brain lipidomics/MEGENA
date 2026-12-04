@@ -140,3 +140,29 @@ write.csv(
   file.path(output_dir, "Module_name_mapping.csv"),
   row.names = FALSE
 )
+
+library(WGCNA)
+# Pairwise biweight correlation
+test.pairwiseCor <- function(data.mat1) {
+
+  res <- WGCNA::bicorAndPvalue(
+    t(data.mat1),
+    use = "pairwise.complete.obs"
+  )
+
+  idx <- which(
+    upper.tri(res$bicor),
+    arr.ind = TRUE
+  )
+
+  list(
+    correlation = data.frame(
+      row = idx[, 1],
+      col = idx[, 2],
+      rho = res$bicor[idx],
+      p.value = res$p[idx]
+    ),
+    row.names = rownames(data.mat1),
+    col.names = rownames(data.mat1)
+  )
+}
