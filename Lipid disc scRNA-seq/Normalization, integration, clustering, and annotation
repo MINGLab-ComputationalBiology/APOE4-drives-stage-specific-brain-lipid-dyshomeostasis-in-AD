@@ -1,0 +1,127 @@
+# Single-cell RNA-seq integration and cell type annotation
+
+library(Seurat)
+library(glmGamPoi)
+library(harmony)
+
+set.seed(123)
+
+# 1. Load preprocessed data
+load("filtered_seurat.RData")
+
+
+# 2. SCTransform and Harmony integration
+filtered_seurat <- JoinLayers(filtered_seurat)
+
+filtered_seurat[["RNA"]] <- split(
+  filtered_seurat[["RNA"]],
+  f = filtered_seurat$orig.ident
+)
+
+filtered_seurat <- SCTransform(
+  filtered_seurat,
+  method = "glmGamPoi",
+  vst.flavor = "v2"
+)
+
+filtered_seurat <- RunPCA(
+  filtered_seurat,
+  npcs = 50,
+  verbose = FALSE
+)
+
+filtered_seurat <- IntegrateLayers(
+  object = filtered_seurat,
+  method = HarmonyIntegration,
+  orig.reduction = "pca",
+  new.reduction = "harmony",
+  assay = "SCT",
+  verbose = FALSE
+)
+
+
+# 3. Clustering and UMAP
+filtered_seurat <- FindNeighbors(
+  filtered_seurat,
+  reduction = "harmony",
+  dims = 1:20
+)
+
+filtered_seurat <- FindClusters(
+  filtered_seurat,
+  resolution = 0.15,
+  cluster.name = "harmony_clusters"
+)
+
+filtered_seurat <- RunUMAP(
+  filtered_seurat,
+  reduction = "harmony",
+  dims = 1:20,
+  reduction.name = "umap.harmony"
+)
+
+
+# 4. Cluster marker identification
+Idents(filtered_seurat) <- "harmony_clusters"
+
+filtered_seurat <- PrepSCTFindMarkers(filtered_seurat)
+
+all.markers <- FindAllMarkers(
+  filtered_seurat,
+  assay = "SCT",
+  only.pos = TRUE,
+  min.pct = 0.1,
+  logfc.threshold = 0.5
+)
+
+
+# 5. Cell type annotation
+filtered_seurat <- RenameIdents(
+  filtered_seurat,
+  "0" = "Mic",
+  "1" = "Mic",
+  "2" = "Mic",
+  "3" = "Olig",
+  "4" = "Mic",
+  "5" = "Endo",
+  "6" = "Mic",
+  "7" = "Neuron",
+  "8" = "T/NK",
+  "9" = "Astro",
+  "10" = "Mural",
+  "11" = "Macro",
+  "12" = "Neutrophil"
+)
+
+filtered_seurat$cell_type <- Idents(filtered_seurat)
+
+
+# 6. Visualization
+DimPlot(
+  filtered_seurat,
+  reduction = "umap.harmony",
+  group.by = "cell_type",
+  label = TRUE
+)
+
+DimPlot(
+  filtered_seurat,
+  reduction = "umap.harmony",
+  group.by = "cell_type",
+  split.by = "Group",
+  label = TRUE
+)
+
+
+# 7. Save results
+save(
+  filtered_seurat,
+  all.markers,
+  file = "Annotated_seurat.RData"
+)
+
+write.csv(
+  all.markers,
+  "Cluster_markers.csv",
+  row.names = FALSE
+)
