@@ -1,4 +1,6 @@
+# ============================================================
 # GSEA of lipid module-associated proteins
+# ============================================================
 
 library(dplyr)
 library(clusterProfiler)
