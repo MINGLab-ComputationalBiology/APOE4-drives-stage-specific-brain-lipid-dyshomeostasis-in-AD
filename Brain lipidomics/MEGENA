@@ -1,0 +1,142 @@
+# ============================================================
+# MEGENA network analysis
+# Network construction, module detection, and eigengenes
+# ============================================================
+
+library(MEGENA)
+library(WGCNA)
+library(igraph)
+library(dplyr)
+library(readr)
+
+set.seed(123)
+load("DAL/data_meta.RData")
+
+output_dir <- "MEGENA"
+dir.create(output_dir, showWarnings = FALSE, recursive = TRUE)
+
+datExpr <- as.matrix(data_final)
+meta_final <- meta_final[
+  match(colnames(datExpr), meta_final$Sample_ID),
+  ,
+  drop = FALSE
+]
+
+res <- test.pairwiseCor(
+  data.mat1 = datExpr,
+  method = "bicor"
+)
+ijw_all <- res$correlation
+ijw_all$FDR <- p.adjust(
+  ijw_all$p.value,
+  method = "BH"
+)
+ijw_sig <- subset(ijw_all, FDR < 0.05)
+ijw_sig$row <- res$row.names[ijw_sig$row]
+ijw_sig$col <- res$col.names[ijw_sig$col]
+
+
+el <- calculate.PFN(ijw_sig[, 1:3])
+g <- graph_from_data_frame(el)
+
+MEGENA.output <- do.MEGENA(
+  g,
+  mod.pval = 0.05,
+  hub.pval = 0.05,
+  remove.unsig = TRUE,
+  min.size = 6,
+  max.size = vcount(g) / 2,
+  n.perm = 500,
+  save.output = FALSE
+)
+
+output.summary <- MEGENA.ModuleSummary(
+  MEGENA.output,
+  mod.pvalue = 0.05,
+  hub.pvalue = 0.05,
+  min.size = 6,
+  max.size = vcount(g) / 2,
+  annot.table = NULL,
+  id.col = NULL,
+  symbol.col = NULL,
+  output.sig = TRUE
+)
+
+output.table <- module_convert_to_table(
+  MEGENA.output,
+  mod.pval = 0.05,
+  hub.pval = 0.05,
+  min.size = 6,
+  max.size = vcount(g) / 2
+)
+
+modules.table.summary <- output.summary$module.table
+colnames(modules.table.summary)[1] <- "id"
+
+
+# Module eigengene
+modules.table <- output.table[, c(1, 6)]
+modules.table <- inner_join(
+  modules.table,
+  module.name,
+  by = "module"
+)
+moduleColors <- modules.table$New
+expression.table <- t(
+  datExpr[
+    as.character(modules.table$id),
+    ,
+    drop = FALSE
+  ]
+)
+MEs0 <- moduleEigengenes(
+  expression.table,
+  moduleColors
+)$eigengenes
+MEs <- orderMEs(MEs0)
+MEs$Sample_ID <- rownames(MEs)
+MEs <- inner_join(
+  MEs,
+  meta_final,
+  by = "Sample_ID"
+)
+
+
+# Save network and module eigengenes
+save(
+  g,
+  el,
+  ijw_all,
+  ijw_sig,
+  MEGENA.output,
+  output.summary,
+  output.table,
+  modules.table.summary,
+  modules.table,
+  module.name,
+  MEs,
+  file = file.path(output_dir, "MEGENA_results.RData")
+)
+
+save(
+  MEs,
+  file = file.path(output_dir, "Module_eigengenes.RData")
+)
+
+write.csv(
+  modules.table,
+  file.path(output_dir, "Module_membership.csv"),
+  row.names = FALSE
+)
+
+write.csv(
+  modules.table.summary,
+  file.path(output_dir, "Module_summary.csv"),
+  row.names = FALSE
+)
+
+write.csv(
+  module.name,
+  file.path(output_dir, "Module_name_mapping.csv"),
+  row.names = FALSE
+)
