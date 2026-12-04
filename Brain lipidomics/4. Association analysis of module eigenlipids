@@ -1,12 +1,12 @@
 # ============================================================
 # Two-way ANOVA: APOE genotype × Diagnosis
-# Association analysis of MEGENA module eigengenes
+# Association analysis of MEGENA module eigenlipids
 # ============================================================
 
 library(dplyr)
 library(emmeans)
 library(readr)
-load("MEGENA/Module_eigengenes.RData")
+load("MEGENA/Module_eigenlipids.RData")
 dat <- as.data.frame(MEs)
 dat$apoe_status <- factor(dat$apoe_status, levels = c("E2", "E3", "E4"))
 dat$Diagnosis <- factor(dat$Diagnosis, levels = c("Normal", "AD"))
