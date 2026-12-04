@@ -1,0 +1,145 @@
+# ============================================================
+# Lipid module-associated gene expression analysis
+# ============================================================
+library(Matrix)
+library(nebula)
+library(dplyr)
+load("Data/snRNA_NEBULA_input.RData")
+output_dir <- "snRNA"
+dir.create(output_dir, showWarnings = FALSE)
+celltypes <- names(clusters_nebula)
+lipid_modules <- c(
+  "MEM21", "MEM22", "MEM15", "MEM18", "MEM16", "MEM17",
+  "MEM12", "MEM28", "MEM27", "MEM26", "MEM23", "MEM33",
+  "MEM30", "MEM31", "MEM32", "MEM13", "MEM34", "MEM9",
+  "MEM10", "MEM35", "MEM29", "MEM24", "MEM25"
+)
+covariates <- c(
+  "sex", "zAge", "percent.mt",
+  "decontX_contamination", "Bulk_RIN", "PMI"
+)
+
+run_nebula_stratified_module <- function(
+    seuratdata,
+    lipid_module,
+    celltype,
+    stratify_var,
+    stratify_level,
+    covariates,
+    ncore = 8,
+    fdr_cutoff = 0.05
+) {
+
+  # Subset cells by diagnosis or APOE genotype
+  meta <- seuratdata$pred
+  idx <- which(meta[[stratify_var]] == stratify_level)
+
+  count_use <- seuratdata$count[, idx, drop = FALSE]
+  id_use <- seuratdata$id[idx]
+  meta_use <- droplevels(meta[idx, , drop = FALSE])
+
+  # Construct design matrix
+  meta_use$module_score <- meta_use[[lipid_module]]
+
+  design <- model.matrix(
+    reformulate(c("module_score", covariates)),
+    data = meta_use
+  )
+
+  # Fit negative binomial mixed model
+  re <- nebula(
+    count_use,
+    id_use,
+    pred = design,
+    offset = Matrix::colSums(count_use),
+    ncore = ncore,
+    cpc = 0.1
+  )
+
+  # Extract lipid module-associated gene expression results
+  out <- data.frame(
+    gene = re$summary$gene,
+    p = re$summary$p_module_score,
+    logFC = re$summary$logFC_module_score,
+    Module = lipid_module,
+    CellType = celltype,
+    Stratify_var = stratify_var,
+    Stratify_level = stratify_level,
+    n_cells = ncol(count_use),
+    n_subjects = length(unique(id_use))
+  )
+
+  out$padj <- p.adjust(out$p, method = "BH")
+
+  out_sig <- out %>%
+    filter(padj < fdr_cutoff)
+
+  list(
+    out = out,
+    out_sig = out_sig
+  )
+}
+
+
+# Run stratified analysis across modules and cell types
+run_stratified_analysis <- function(
+    stratify_var,
+    stratify_levels
+) {
+
+  results <- list()
+
+  for (lipid_module in lipid_modules) {
+    for (celltype in celltypes) {
+      for (level in stratify_levels) {
+
+        key <- paste(
+          lipid_module, celltype, level,
+          sep = "__"
+        )
+
+        results[[key]] <- run_nebula_stratified_module(
+          seuratdata = clusters_nebula[[celltype]],
+          lipid_module = lipid_module,
+          celltype = celltype,
+          stratify_var = stratify_var,
+          stratify_level = level,
+          covariates = covariates
+        )
+      }
+    }
+  }
+
+  results
+}
+
+
+# APOE-stratified analysis
+DEG_results_apoe <- run_stratified_analysis(
+  stratify_var = "apoe",
+  stratify_levels = c("E2", "E3", "E4")
+)
+
+combine_result_list <- function(results, slot = "out") {
+
+  bind_rows(
+    lapply(results, function(x) x[[slot]]),
+    .id = "key"
+  )
+}
+
+apoe_all <- combine_result_list(DEG_results_apoe, "out")
+apoe_sig <- combine_result_list(DEG_results_apoe, "out_sig")
+
+
+write.csv(
+  apoe_all,
+  file.path(output_dir, "All_genes_by_APOE_2.csv"),
+  row.names = FALSE
+)
+
+write.csv(
+  apoe_sig,
+  file.path(output_dir, "Significant_genes_by_APOE_2.csv"),
+  row.names = FALSE
+)
