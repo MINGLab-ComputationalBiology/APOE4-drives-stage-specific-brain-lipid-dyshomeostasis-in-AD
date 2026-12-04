@@ -143,3 +143,59 @@ write.csv(
   file.path(output_dir, "Significant_genes_by_APOE_2.csv"),
   row.names = FALSE
 )
+
+# GSEA
+library(clusterProfiler)
+library(org.Hs.eg.db)
+library(dplyr)
+
+run_gobp_gsea <- function(deg_df, pval_cutoff = 1) {
+
+  df <- deg_df %>%
+    dplyr::filter(!is.na(gene) & !is.na(logFC) & !is.na(p)) %>%
+    dplyr::select(gene, logFC, p)
+
+  df <- df %>%
+    dplyr::mutate(rank_metric = sign(logFC) * -log10(p))
+
+  df <- df %>%
+    dplyr::group_by(gene) %>%
+    dplyr::slice_max(order_by = abs(rank_metric), n = 1, with_ties = FALSE) %>%
+    dplyr::ungroup() %>%
+    dplyr::arrange(desc(rank_metric))
+  
+  gene_list <- df$rank_metric
+  names(gene_list) <- df$gene
+  
+  gsea_res <- tryCatch({
+    gseGO(
+      geneList      = gene_list,
+      ont           = "BP",
+      keyType       = "SYMBOL",
+      OrgDb         = org.Hs.eg.db,
+      minGSSize     = 10,
+      maxGSSize     = 500,
+      pvalueCutoff  = pval_cutoff,
+      verbose       = FALSE,
+      seed          = TRUE
+    )
+  }, error = function(e) {
+    message("  [Warning] GSEA failed or no enriched terms: ", e$message)
+    return(NULL)
+  })
+  
+  return(gsea_res)
+}
+
+target_mems <- c("MEM16", "MEM17", "MEM18", "MEM19", "MEM20")
+pattern <- paste0("^(", paste(target_mems, collapse = "|"), ")__")
+names_to_run <- grep(pattern, names(DEG_results_nebula_by_apoe), value = TRUE)
+
+gsea_results_list <- list()
+for (nm in names_to_run) {
+  gsea_results_list[[nm]] <- run_gobp_gsea(
+    DEG_results_nebula_by_apoe[[nm]]$out
+  )
+}
+
+
