@@ -1,0 +1,358 @@
+# ============================================================
+# Differential lipid analysis
+# APOE genotype, AD diagnosis, and biochemical adjustment
+# ============================================================
+
+library(dplyr)
+library(limma)
+load("Data processing/Corrected_data.RData")
+load("Data/Biochemical_input.RData")
+
+dir.create("DAL", showWarnings = FALSE)
+meta_biochemical <- meta_biochemical %>%
+  mutate(
+    across(
+      contains("/mg protein"),
+      log1p,
+      .names = "{.col}_log"
+    )
+  )
+
+meta_biochemical <- as.data.frame(meta_biochemical)
+stopifnot(
+  !anyDuplicated(meta_biochemical$Bu_ID),
+  !anyDuplicated(meta_final$Sample_ID),
+  all(meta_final$Bu_ID %in% meta_biochemical$Bu_ID),
+  all(meta_final$Sample_ID %in% rownames(data_combat))
+)
+
+# Align samples
+meta_biochemical <- meta_biochemical[
+  match(meta_final$Bu_ID, meta_biochemical$Bu_ID),
+  ,
+  drop = FALSE
+]
+rownames(meta_biochemical) <- meta_biochemical$Bu_ID
+data_combat <- data_combat[
+  match(meta_final$Sample_ID, rownames(data_combat)),
+  ,
+  drop = FALSE
+]
+
+
+# Extract log-transformed biochemical measurements
+meta_biochemical_log <- meta_biochemical %>%
+  select(Bu_ID, ends_with("_log"))
+colnames(meta_biochemical_log) <- make.names(
+  colnames(meta_biochemical_log)
+)
+biochem_vars <- setdiff(
+  colnames(meta_biochemical_log),
+  "Bu_ID"
+)
+
+meta_final$Diagnosis <- factor(
+  meta_final$Diagnosis,
+  levels = c("Normal", "AD")
+)
+meta_final$apoe_status <- case_when(
+  meta_final$APOE %in% c("22", "23") ~ "E2",
+  meta_final$APOE == "33" ~ "E3",
+  TRUE ~ "E4"
+)
+meta_final$apoe_status <- factor(
+  meta_final$apoe_status,
+  levels = c("E2", "E3", "E4")
+)
+meta_final$APOE_Diagnosis <- factor(
+  paste(
+    meta_final$apoe_status,
+    meta_final$Diagnosis,
+    sep = "_"
+  ),
+  levels = c(
+    "E2_Normal", "E3_Normal", "E4_Normal",
+    "E2_AD", "E3_AD", "E4_AD"
+  )
+)
+
+rownames(meta_final) <- meta_final$Sample_ID
+lipid_cols <- make.names(
+  colnames(data_combat),
+  unique = TRUE
+)
+
+data_combat_meta <- cbind(data_combat, meta_final)
+colnames(data_combat_meta) <- make.names(
+  colnames(data_combat_meta),
+  unique = TRUE
+)
+data_combat_meta <- data_combat_meta %>%
+  left_join(meta_biochemical_log, by = "Bu_ID")
+
+rownames(data_combat_meta) <- data_combat_meta$Sample_ID
+
+
+# limma
+
+fit_limma <- function(data_matrix, design, contrast, suffix = "") {
+
+  stopifnot(
+    identical(colnames(data_matrix), rownames(design))
+  )
+
+  fit <- lmFit(data_matrix, design)
+  fit <- contrasts.fit(fit, contrast)
+  fit <- eBayes(fit)
+
+  results <- lapply(
+    colnames(fit$coefficients),
+    function(coef_name) {
+
+      topTable(
+        fit,
+        coef = coef_name,
+        number = Inf,
+        adjust.method = "BH"
+      )
+
+    }
+  )
+
+  names(results) <- paste0(
+    colnames(fit$coefficients),
+    suffix
+  )
+
+  return(results)
+}
+
+# ------------------------------------------------------------
+# Model 1: Combined APOE-diagnosis groups
+# ------------------------------------------------------------
+
+run_limma_model1 <- function(data_matrix, meta_df, suffix = "") {
+
+  design <- model.matrix(
+    ~ 0 + APOE_Diagnosis,
+    data = meta_df
+  )
+
+  colnames(design) <- sub(
+    "APOE_Diagnosis",
+    "",
+    colnames(design)
+  )
+
+  contrast <- makeContrasts(
+
+    E2vsE3_normal = E2_Normal - E3_Normal,
+    E4vsE2_normal = E4_Normal - E2_Normal,
+    E4vsE3_normal = E4_Normal - E3_Normal,
+
+    E2vsE3_AD = E2_AD - E3_AD,
+    E4vsE2_AD = E4_AD - E2_AD,
+    E4vsE3_AD = E4_AD - E3_AD,
+
+    E2_AD_normal = E2_AD - E2_Normal,
+    E3_AD_normal = E3_AD - E3_Normal,
+    E4_AD_normal = E4_AD - E4_Normal,
+
+    levels = design
+  )
+
+  fit_limma(data_matrix, design, contrast, suffix)
+}
+
+# ------------------------------------------------------------
+# Model 2: Additive effects
+# ------------------------------------------------------------
+
+run_limma_model2 <- function(data_matrix, meta_df, suffix = "") {
+
+  meta_df$apoe_status <- relevel(
+    meta_df$apoe_status,
+    ref = "E3"
+  )
+
+  design <- model.matrix(
+    ~ apoe_status + Diagnosis,
+    data = meta_df
+  )
+
+  colnames(design) <- sub(
+    "apoe_status",
+    "",
+    colnames(design)
+  )
+
+  colnames(design) <- make.names(colnames(design))
+
+  contrast <- makeContrasts(
+
+    E2vsE3 = E2,
+    E4vsE3 = E4,
+    E4vsE2 = E4 - E2,
+    ADvsNorm = DiagnosisAD,
+
+    levels = design
+  )
+
+  fit_limma(data_matrix, design, contrast, suffix)
+}
+
+# ------------------------------------------------------------
+# Model 3: APOE-by-diagnosis interaction
+# ------------------------------------------------------------
+
+run_limma_model3 <- function(data_matrix, meta_df, suffix = "") {
+
+  meta_df$apoe_status <- relevel(
+    meta_df$apoe_status,
+    ref = "E3"
+  )
+
+  design <- model.matrix(
+    ~ apoe_status * Diagnosis,
+    data = meta_df
+  )
+
+  colnames(design) <- make.names(colnames(design))
+
+  contrast <- makeContrasts(
+
+    E2vsE3_interaction = apoe_statusE2.DiagnosisAD,
+
+    E4vsE3_interaction = apoe_statusE4.DiagnosisAD,
+
+    E4vsE2_interaction =
+      apoe_statusE4.DiagnosisAD -
+      apoe_statusE2.DiagnosisAD,
+
+    levels = design
+  )
+
+  fit_limma(data_matrix, design, contrast, suffix)
+}
+
+
+# Lipid residualization
+residualize_lipids <- function(meta_df, lipid_cols, covariates) {
+
+  residual_matrix <- vapply(
+
+    lipid_cols,
+
+    function(lipid) {
+
+      formula <- reformulate(
+        termlabels = covariates,
+        response = lipid
+      )
+
+      model <- lm(
+        formula,
+        data = meta_df,
+        na.action = na.exclude
+      )
+
+      residuals(model)
+    },
+
+    FUN.VALUE = numeric(nrow(meta_df))
+  )
+
+  rownames(residual_matrix) <- meta_df$Sample_ID
+  colnames(residual_matrix) <- lipid_cols
+
+  return(t(residual_matrix))
+}
+
+
+run_all_models <- function(data_matrix, meta_df, suffix) {
+
+  list(
+
+    model1_APOE_Diagnosis = run_limma_model1(
+      data_matrix,
+      meta_df,
+      paste0(suffix, "_m1")
+    ),
+
+    model2_additive = run_limma_model2(
+      data_matrix,
+      meta_df,
+      paste0(suffix, "_m2")
+    ),
+
+    model3_interaction = run_limma_model3(
+      data_matrix,
+      meta_df,
+      paste0(suffix, "_m3")
+    )
+
+  )
+}
+
+base_covariates <- c(
+  "Sex",
+  "Age",
+  "Lysate.PMI",
+  "X727_791_ratio"
+)
+
+results_all <- list()
+
+
+data_matrix_base <- residualize_lipids(
+  meta_df = data_combat_meta,
+  lipid_cols = lipid_cols,
+  covariates = base_covariates
+)
+results_all[["base_only"]] <- run_all_models(
+  data_matrix_base,
+  meta_final,
+  suffix = "_baseCov"
+)
+
+for (target in biochem_vars) {
+
+  message("Processing: ", target)
+
+  covariates <- c(base_covariates, target)
+
+  data_matrix <- residualize_lipids(
+    meta_df = data_combat_meta,
+    lipid_cols = lipid_cols,
+    covariates = covariates
+  )
+
+  suffix <- paste0(
+    "_",
+    gsub("[^A-Za-z0-9]", "", target)
+  )
+
+  results_all[[target]] <- run_all_models(
+    data_matrix,
+    meta_final,
+    suffix
+  )
+}
+
+save(
+  results_all,
+  file = "DAL/DAL_res.RData"
+)
+
+save(
+  meta_final,
+  data_combat,
+  data_combat_meta,
+  data_final,
+  file = "DAL/data_meta.RData"
+)
+
+write.csv(
+  meta_biochemical,
+  file = "DAL/meta_biochemical.csv"
+)
