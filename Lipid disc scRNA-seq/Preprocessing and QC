@@ -1,0 +1,136 @@
+# Single-cell RNA-seq preprocessing and quality control
+
+library(Seurat)
+library(SeuratWrappers)
+library(dplyr)
+library(celda)
+library(DoubletFinder)
+
+set.seed(123)
+
+# 1. Load 10X data
+data_dir <- "DATA"
+samples <- list.dirs(data_dir, full.names = FALSE, recursive = FALSE)
+
+sceList <- lapply(samples, function(sample) {
+  CreateSeuratObject(
+    Read10X(file.path(data_dir, sample)),
+    project = sample
+  )
+})
+
+names(sceList) <- samples
+
+
+# 2. Quality control using miQC
+filtered_seurat_list <- lapply(sceList, function(obj) {
+
+  obj[["percent.mt"]] <- PercentageFeatureSet(
+    obj, pattern = "^mt-"
+  )
+
+  RunMiQC(
+    obj,
+    percent.mt = "percent.mt",
+    nFeature_RNA = "nFeature_RNA",
+    posterior.cutoff = 0.75,
+    model.slot = "flexmix_model",
+    model.type = "spline"
+  )
+})
+
+filtered_seurat <- merge(
+  filtered_seurat_list[[1]],
+  y = filtered_seurat_list[-1],
+  add.cell.ids = names(filtered_seurat_list)
+)
+
+
+# 3. Ambient RNA contamination estimation
+filtered_seurat <- JoinLayers(filtered_seurat)
+
+counts <- GetAssayData(
+  filtered_seurat,
+  assay = "RNA",
+  layer = "counts"
+)
+
+decontX_results <- decontX(
+  counts,
+  batch = filtered_seurat$orig.ident
+)
+
+filtered_seurat$contamination <- decontX_results$contamination
+
+filtered_seurat <- subset(
+  filtered_seurat,
+  subset = miQC.keep == "keep" &
+    nFeature_RNA > 200 &
+    contamination < 0.2
+)
+
+
+# 4. Doublet detection
+dataL <- SplitObject(filtered_seurat, split.by = "orig.ident")
+
+dataL <- lapply(dataL, function(obj) {
+
+  data <- NormalizeData(obj)
+  data <- ScaleData(data, verbose = FALSE)
+  data <- FindVariableFeatures(data, verbose = FALSE)
+  data <- RunPCA(data, npcs = 30, verbose = FALSE)
+
+  data <- RunUMAP(data, reduction = "pca", dims = 1:30)
+  data <- FindNeighbors(data, reduction = "pca", dims = 1:30)
+  data <- FindClusters(data, resolution = 0.6)
+
+  # Estimate optimal pK
+  sweep.res <- paramSweep(data, PCs = 1:30, sct = FALSE)
+  sweep.stats <- summarizeSweep(sweep.res, GT = FALSE)
+  bcmvn <- find.pK(sweep.stats)
+
+  pK <- as.numeric(
+    as.character(bcmvn$pK[which.max(bcmvn$BCmetric)])
+  )
+
+  # Estimate expected doublets
+  recovered_cells <- ncol(data)
+  multiplet_rate <- recovered_cells / 1000 * 0.008
+  nExp_poi <- round(multiplet_rate * recovered_cells)
+
+  homotypic.prop <- modelHomotypic(Idents(data))
+  nExp_poi.adj <- round(nExp_poi * (1 - homotypic.prop))
+
+  data <- doubletFinder(
+    data,
+    PCs = 1:30,
+    pN = 0.25,
+    pK = pK,
+    nExp = nExp_poi.adj,
+    reuse.pANN = FALSE,
+    sct = FALSE
+  )
+
+  obj$doubFind_res <- data@meta.data[[
+    grep("^DF.classifications", colnames(data@meta.data), value = TRUE)[1]
+  ]]
+
+  obj$doubFind_score <- data@meta.data[[
+    grep("^pANN", colnames(data@meta.data), value = TRUE)[1]
+  ]]
+
+  obj
+})
+
+filtered_seurat <- merge(dataL[[1]], y = dataL[-1])
+
+filtered_seurat <- subset(
+  filtered_seurat,
+  subset = doubFind_res == "Singlet"
+)
+
+# 6. Save preprocessed data
+save(
+  filtered_seurat,
+  file = "filtered_seurat.RData"
+)
