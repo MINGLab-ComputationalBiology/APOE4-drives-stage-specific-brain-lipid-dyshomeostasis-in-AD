@@ -1,6 +1,6 @@
 # ============================================================
 # MEGENA network analysis
-# Network construction, module detection, and eigengenes
+# Network construction, module detection, and eigenlipids
 # ============================================================
 
 library(MEGENA)
@@ -74,7 +74,7 @@ modules.table.summary <- output.summary$module.table
 colnames(modules.table.summary)[1] <- "id"
 
 
-# Module eigengene
+# Module eigenlipids
 modules.table <- output.table[, c(1, 6)]
 modules.table <- inner_join(
   modules.table,
@@ -102,7 +102,7 @@ MEs <- inner_join(
 )
 
 
-# Save network and module eigengenes
+# Save network and module eigenlipids
 save(
   g,
   el,
