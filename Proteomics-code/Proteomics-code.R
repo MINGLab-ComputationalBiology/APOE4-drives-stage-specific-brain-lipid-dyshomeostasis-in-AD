@@ -159,7 +159,7 @@ saveRDS(all_de_protein_results_list,'DEP.limma.rds')
 library(MEGENA)
 library(KDA)
 load('MEG.adj.meta.Rdata')#include MEGENA.adj(adjusted data) MEG.meta(meta information)
-ijw <- calculate.correlation(datExpr = as.matrix(t(MEGENA.adj)),doPerm = 10,method = "pearson",FDR.cutoff = 0.05)
+ijw <- calculate.rho.signed(datExpr = as.matrix(t(MEGENA.adj)), n.perm = 10, estimator = "pearson", FDR.cutoff = 0.05)$signif.ijw
 el <- calculate.PFN(ijw[,1:3],doPar = T,num.cores = 20)
 g <- graph.data.frame(el,directed = F)
 MEGENA.output <- do.MEGENA(g,mod.pval = 0.05,hub.pval = 0.05,remove.unsig = TRUE,
