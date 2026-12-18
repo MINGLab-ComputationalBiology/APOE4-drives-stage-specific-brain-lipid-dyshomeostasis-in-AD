@@ -20,20 +20,20 @@ See `sessionInfo.txt` for the full R environment.
 
 ```r
 install.packages(c("lme4", "igraph", "WGCNA", "Hmisc", "BiocManager", "remotes"))
-BiocManager::install("limma")
+BiocManager::install("limma", ask = FALSE, update = FALSE)
 remotes::install_github("songw01/MEGENA@8f4f98e4d46fe79dedfe8efa3d0b0dc4859f5e32", upgrade = "never")
 ```
 
-KDA 0.2.2 is available from [mnml-public](https://github.com/mw201608/mnml-public/blob/master/pkgs/KDA_0.2.2.zip). On Windows, install it using:
+KDA 0.2.2 is installed from the source package available in [mnml-public](https://github.com/mw201608/mnml-public/tree/master/pkgs).
 
 ```r
-kda_zip <- tempfile(fileext = ".zip")
-download.file("https://raw.githubusercontent.com/mw201608/mnml-public/master/pkgs/KDA_0.2.2.zip",
-              kda_zip, mode = "wb")
-install.packages(kda_zip, repos = NULL, type = "win.binary")
+kda_tar <- file.path(tempdir(), "KDA_0.2.2.tar.gz")
+download.file("https://raw.githubusercontent.com/mw201608/mnml-public/master/pkgs/KDA_0.2.2.tar.gz",
+              kda_tar, mode = "wb")
+install.packages(kda_tar, repos = NULL, type = "source")
 ```
 
-Tested package versions are listed above.
+Estimated installation time: approximately 10 minutes on the tested Windows computer. The package versions installed by these commands may differ from the tested versions listed above.
 
 ## Demo
 
