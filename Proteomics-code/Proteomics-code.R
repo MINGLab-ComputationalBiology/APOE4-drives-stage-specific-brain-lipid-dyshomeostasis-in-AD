@@ -2,6 +2,9 @@
 # Human Brain Proteomics-Lipidomics Integration Pipeline
 # ==============================================================================
 set.seed(0422)
+demo_mode <- identical(Sys.getenv("PROTEOMICS_DEMO", "0"), "1")
+ncores <- if (demo_mode) 1L else 20L
+use_parallel <- !demo_mode
 # Covariate adjustment
 load('Norm.data.meta.Rdata')###include MEG.data(normalized data after batch removal and TMT correction) MEG.meta(meta information)
 library(lme4)
@@ -160,11 +163,11 @@ library(MEGENA)
 library(KDA)
 load('MEG.adj.meta.Rdata')#include MEGENA.adj(adjusted data) MEG.meta(meta information)
 ijw <- calculate.rho.signed(datExpr = as.matrix(t(MEGENA.adj)), n.perm = 10, estimator = "pearson", FDR.cutoff = 0.05)$signif.ijw
-el <- calculate.PFN(ijw[,1:3],doPar = T,num.cores = 20)
+el <- calculate.PFN(ijw[,1:3],doPar = use_parallel,num.cores = ncores)
 g <- graph.data.frame(el,directed = F)
 MEGENA.output <- do.MEGENA(g,mod.pval = 0.05,hub.pval = 0.05,remove.unsig = TRUE,
                            min.size = 10,max.size = vcount(g)/2,
-                           doPar = TRUE,num.cores = 20,n.perm = 100,
+                           doPar = use_parallel, num.cores = ncores, n.perm = 100,
                            save.output = TRUE)
 summary.output <- MEGENA.ModuleSummary(MEGENA.output, mod.pvalue = 0.05, hub.pvalue = 0.05,
                                        min.size = 10,max.size = vcount(g)/2,output.sig = TRUE)
@@ -212,10 +215,14 @@ run_kda <- function(target_modules, el, MEGENA.output, g, output_dir = NULL, sav
   if (!is.null(output_dir)) write.table(res_df, file.path(output_dir, "Protein_L0_KDx_combined.xls"), sep = "\t", quote = FALSE, row.names = FALSE)
   res_df
 }
-kda_PM400 <- run_kda(target_modules = "c1_400", el = el, MEGENA.output = MEGENA.output, g = g)
-saveRDS(kda_PM400, 'kda_PM400.rds')
-
-
+target_module <- "c1_400"
+if (demo_mode) {
+  available_modules <- summary.output$modules
+  if (length(available_modules) == 0) {stop("No significant modules detected.")}
+  target_module <- names(available_modules)[which.max(lengths(available_modules))]}
+kda_PM400 <- run_kda(target_modules = target_module,el = el,MEGENA.output = MEGENA.output,g = g)
+saveRDS(kda_PM400,if (demo_mode) "kda_demo.rds" else "kda_PM400.rds")
+           
 ##MEs
 library(WGCNA)
 module_convert_to_wgcn <- function(MEGENA.output,mod.pval,hub.pval,min.size,max.size)
@@ -292,7 +299,7 @@ MEG.meta$apoe.diag=paste0(MEG.meta$Diagnosis,'.',MEG.meta$Group)
 MEG.meta$BRAAK=ifelse(MEG.meta$Final_Braak<=3,0,1)
 
 calc_cor_generic <- function(x, y, x_col_name, y_col_name, group_var, group_level) {
-  if (nrow(x) < 3) return(NULL) 
+  if (nrow(x) < 5) return(NULL) 
   res <- rcorr(as.matrix(x), as.matrix(y), type = "spearman")
   r_mat <- res$r[colnames(x), colnames(y), drop = FALSE]
   p_mat <- res$P[colnames(x), colnames(y), drop = FALSE]
