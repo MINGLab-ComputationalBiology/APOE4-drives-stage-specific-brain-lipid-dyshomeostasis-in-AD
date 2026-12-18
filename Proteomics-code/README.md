@@ -37,7 +37,7 @@ Tested package versions are listed above.
 
 ## Demo
 
-The `demo_data/` directory contains synthetic data for 120 samples, 120 proteins, 60 lipids and three lipid module eigengenes. To regenerate the inputs, run `source("generate_demo_data.R")`.
+The `demo_data/` directory contains synthetic data for 120 samples, 120 proteins, 60 lipids and three lipid module eigengenes. To regenerate the inputs, run `source("generate_demo_data.R")`.This demo dataset is for demo testing the codes only, not the actual lipidomics or proteomics matrix.
 
 From the `Proteomics-code` directory, run:
 
