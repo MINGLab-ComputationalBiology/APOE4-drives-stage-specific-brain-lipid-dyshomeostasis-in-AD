@@ -1,0 +1,17 @@
+Demo test results
+R: 4.3.1
+OS: Windows x64 (build 26200)
+CPU: Intel Core i7-12700
+RAM: 64 GB
+CPU cores used: 1
+Elapsed time: 9.79 seconds
+
+Adjusted protein matrix: 120 x 120
+Differential abundance contrasts: 13
+MEGENA modules: 7
+KDA module: c2_2
+Key drivers: PROT_047, PROT_037, PROT_042
+Protein module eigengenes: 120 x 7
+Cross-omics correlation categories: 4
+
+Demo completed successfully. An igraph deprecation warning was reported for graph.data.frame().
