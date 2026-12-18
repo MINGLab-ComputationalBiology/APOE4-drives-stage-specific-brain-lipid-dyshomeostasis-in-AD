@@ -7,7 +7,7 @@ Lipidomics-code: Data processing, differential lipid analysis, MEGENA network an
 Proteomics-code: Proteomics data analysis and lipidomics-proteomics integration.
 Lipid disc scRNA-seq: Data preprocessing, quality control, normalization, integration, clustering, cell-type annotation, differential gene expression, and pathway enrichment analysis.
 
-# System requirements
+## System requirements
 
 All analyses were performed using R (version 4.5).
 
@@ -18,11 +18,11 @@ Proteomics: lme4, limma, MEGENA, KDA, WGCNA, and Hmisc.
 scRNA-seq: Seurat, SeuratWrappers, celda, DoubletFinder, glmGamPoi, harmony, MAST, and clusterProfiler.
 Additional R package dependencies are specified in the individual scripts. No non-standard hardware is required.
 
-# Installation guide
+## Installation guide
 
 Download or clone this repository and install the required R packages from CRAN, Bioconductor, or their respective GitHub repositories.
 
-# Data availability and reproducibility
+## Data availability and reproducibility
 
 Details of the datasets, computational workflows, and analytical methods are provided in the associated manuscript. The scripts in this repository are provided to facilitate reproducibility of the reported computational analyses.
 
